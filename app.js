@@ -2,6 +2,7 @@ const { fmt, parse, addDays, nextDate, parseQuick, dday } = Lib;
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = n => String(n).padStart(2, "0");
+const DOWS = ["일", "월", "화", "수", "목", "금", "토"];
 
 // ---------- 저장 ----------
 const KEY = "todo-app-v2";
@@ -14,7 +15,7 @@ const norm = t => {
   return t;
 };
 const clean = d => {
-  const s = { todos: [], lists: ["개인", "업무"], theme: "dark", log: [], ignored: [], gone: {}, told: [], focus: [], yptSkip: [], ddays: [], days: {}, look: 0, war: null, warLast: null, ...(d && typeof d === "object" ? d : {}) };
+  const s = { todos: [], lists: ["개인", "업무"], theme: "dark", log: [], ignored: [], gone: {}, told: [], focus: [], yptSkip: [], ddays: [], fixed: [], days: {}, look: 0, war: null, warLast: null, ...(d && typeof d === "object" ? d : {}) };
   s.todos = Array.isArray(s.todos) ? s.todos.filter(t => t && typeof t === "object").map(norm) : [];
   s.lists = Array.isArray(s.lists) ? s.lists.map(String) : [];
   s.log = Array.isArray(s.log) ? s.log.filter(x => typeof x === "string") : [];
@@ -25,6 +26,8 @@ const clean = d => {
   s.yptSkip = Array.isArray(s.yptSkip) ? s.yptSkip.filter(Number.isFinite).slice(-2000) : [];
   s.days = s.days && typeof s.days === "object" && !Array.isArray(s.days) ? s.days : {}; // 날짜별 { goal, memo }
   s.ddays = Array.isArray(s.ddays) ? s.ddays.filter(d => d && typeof d.title === "string" && typeof d.date === "string") : []; // 폰에서 보려고 자비스 D-day 를 베껴 둔 것
+  s.fixed = Array.isArray(s.fixed) ? s.fixed.filter(f => f && typeof f.id === "string" && typeof f.name === "string" && Array.isArray(f.dow) && [f.s, f.e].every(x => /^([01]\d|2[0-3]):[0-5]\d$/.test(x)))
+    .map(f => ({ ...f, dow: f.dow.filter(d => DOWS[d]), skip: Array.isArray(f.skip) ? f.skip.filter(d => typeof d === "string") : [] })) : []; // 매주 고정된 시간 { id, name, dow, s, e, skip: 뺀 날짜 }
   if (s.look !== 2) { s.look = 2; s.theme = "light"; } // 플래너 디자인으로 바뀐 첫 실행은 흰 속지로
   const war = w => w && Array.isArray(w.items) && Array.isArray(w.notes) && w.len > 0 ? w : null;
   s.war = war(s.war); s.warLast = war(s.warLast);
@@ -42,7 +45,6 @@ const today = () => fmt(new Date());
 const nowKey = () => { const d = new Date(); return `${fmt(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const when = t => t.date ? `${t.date}T${t.time || "00:00"}` : "9999";
 const isLate = t => !t.done && t.date && (t.time ? when(t) < nowKey() : t.date < today());
-const DOWS = ["일", "월", "화", "수", "목", "금", "토"];
 const dateLabel = d => d === today() ? "오늘" : d === addDays(today(), 1) ? "내일" : d === addDays(today(), -1) ? "어제" : d.slice(5).replace("-", "/");
 const mmss = s => `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
 
@@ -53,7 +55,7 @@ const plan = () => planDay || today();
 let calMonth = today().slice(0, 7) + "-01", selDay = today();
 let toastTimer;
 
-const NAV = [["today", "오늘"], ["upcoming", "예정"], ["calendar", "월간"], ["all", "전체"], ["done", "완료"], ["war", "워룸"], ["dday", "D-day"]];
+const NAV = [["today", "오늘"], ["upcoming", "예정"], ["calendar", "월간"], ["study", "기록"], ["all", "전체"], ["done", "완료"], ["war", "워룸"], ["dday", "D-day"]];
 const open = () => S.todos.filter(t => !t.done);
 const COUNT = {
   today: () => open().filter(t => t.date && t.date <= today()).length,
@@ -92,10 +94,11 @@ const icon = id => `<svg class="ic" aria-hidden="true"><use href="#i-${id}"></us
 
 function taskHtml(t, same, day) { // same: 바로 윗줄과 같은 과목이라 이름표를 비운다. day: 플래너의 날짜라 다시 적지 않는다
   const subDone = t.sub.filter(s => s.done).length, name = subject(t);
-  const dd = !t.done && t.date !== day && dday(t.date, today());
+  const due = Lib.dueOf(t).date, dd = !t.done && due !== day && dday(due, today());
   const meta = [
     t.prio && `<span class="prio${t.prio}">${["", "낮음", "중간", "높음"][t.prio]}</span>`,
     t.date && (t.date !== day || t.time) && `<span class="due">${t.date !== day ? dateLabel(t.date) + " " : ""}${t.time}${t.end && Lib.endPos(t) ? "~" + t.end : ""}</span>`,
+    due !== t.date && `<span>마감 ${dateLabel(due)}</span>`,
     dd && `<span class="dday${dd.days < 0 ? " over" : ""}">${dd.label}</span>`,
     t.repeat !== "none" && `<span>${{ daily: "매일", weekly: "매주", monthly: "매월" }[t.repeat]}</span>`,
     ...t.tags.map(g => `<span>#${esc(g)}</span>`),
@@ -117,20 +120,22 @@ function calendarHtml() {
   const lead = first.getDay(), days = new Date(y, m + 1, 0).getDate();
   const byDay = {};
   for (const t of open()) if (t.date) (byDay[t.date] ||= []).push(t);
+  const spent = key => Lib.covered(focusOf(key));
   let cells = DOWS.map(d => `<div class="dow">${d}</div>`).join("");
   for (let i = 0; i < Math.ceil((lead + days) / 7) * 7; i++) {
-    const d = new Date(y, m, 1 - lead + i), key = fmt(d), ts = byDay[key] || [];
-    cells += `<div class="day${d.getMonth() !== m ? " out" : ""}${key === today() ? " today" : ""}${key === selDay ? " sel" : ""}" data-day="${key}">
-      <span class="d">${d.getDate()}</span>${ts.slice(0, 3).map(t => `<div class="chip hl c${colorOf(subject(t))}" data-id="${t.id}" draggable="true">${esc(shortTitle(t))}</div>`).join("")}${ts.length > 3 ? `<div class="more">+${ts.length - 3}</div>` : ""}</div>`;
+    const d = new Date(y, m, 1 - lead + i), key = fmt(d), ts = byDay[key] || [], ms = spent(key);
+    cells += `<div class="day l${level(ms)}${d.getMonth() !== m ? " out" : ""}${key === today() ? " today" : ""}${key === selDay ? " sel" : ""}" data-day="${key}">
+      <span class="d">${d.getDate()}</span>${ms >= 60000 ? `<span class="spent" title="공부 ${hours(ms)}">${short(ms)}</span>` : ""}${ts.slice(0, 3).map(t => `<div class="chip hl c${colorOf(subject(t))}" data-id="${t.id}" draggable="true">${esc(shortTitle(t))}</div>`).join("")}${ts.length > 3 ? `<div class="more">+${ts.length - 3}</div>` : ""}</div>`;
   }
   const dayTasks = open().filter(t => t.date === selDay).sort(byDue);
   return `<div class="cal-head"><button class="ghost" data-a="prev" aria-label="이전 달">이전</button><b>${y}년 ${m + 1}월</b><button class="ghost" data-a="next" aria-label="다음 달">다음</button></div>
-    <div class="cal">${cells}</div><h3>${selDay} 일정</h3>${listHtml(dayTasks, "이 날은 일정이 없어요")}`;
+    <div class="cal">${cells}</div>${heatKey}<h3>${selDay} 일정</h3>${listHtml(dayTasks, "이 날은 일정이 없어요")}<h3>${selDay} 공부</h3><ul class="subjects">${subjectsHtml(selDay) || "<li>공부 기록이 없어요</li>"}</ul>`;
 }
 
 function contentHtml() {
   if (search) return listHtml(visible(), "찾는 할 일이 없어요");
   if (view === "calendar") return calendarHtml();
+  if (view === "study") return studyHtml();
   if (view === "war") return warHtml();
   if (view === "dday") return ddayHtml();
   if (view === "today") return dailyHtml();
@@ -138,6 +143,7 @@ function contentHtml() {
 }
 
 function render() {
+  const fx = fxBefore();
   const scroll = $("#content").scrollTop; // 주기적으로 다시 그려도 스크롤 위치 유지
   if (document.documentElement.dataset.theme !== S.theme) { document.documentElement.dataset.theme = S.theme; window.desk?.theme(S.theme); }
   const navBtn = (v, icon, label, n, extra = "") =>
@@ -150,7 +156,7 @@ function render() {
   const daily = view === "today" && !search;
   $("#title").textContent = daily ? `${parse(plan()).getMonth() + 1}월 ${parse(plan()).getDate()}일` : search ? "검색" : nav ? nav[1] : view.slice(5);
   renderDaily(daily);
-  $("#quick").hidden = !search && (view === "war" || view === "dday");
+  $("#quick").hidden = !search && ["war", "dday", "study"].includes(view);
   // 메모나 D-day 이름을 쓰는 중에는 다시 그리지 않는다 (쓰던 글이 지워지지 않게)
   if (!$("#content").contains(document.activeElement) || !document.activeElement.matches("input:not([type=checkbox])")) { $("#content").innerHTML = contentHtml(); placeBlocks(); }
 
@@ -162,6 +168,7 @@ function render() {
   $("#stats").textContent = `오늘 완료 ${S.log.filter(d => d === today()).length} · 최근 7일 ${S.log.filter(d => week.has(d)).length}`;
   $("#content").scrollTop = scroll;
   renderPomo();
+  fxAfter(fx);
 }
 
 // ---------- 할 일 동작 ----------
@@ -245,11 +252,13 @@ $("#content").onclick = e => {
   const t = find(e.target.closest("[data-id]")?.dataset.id);
   if (!t) return;
   if (a === "toggle") toggle(t);
-  else if (a === "when") openWhen({ title: t.title, date: t.date, move: d => { t.date = d; save(); render(); } });
+  else if (a === "when") whenTask(t);
   else if (a === "del") remove(t);
   else if (a === "pomo") { P.task = t.id; P.mode = "work"; P.running = false; P.work = P.left = workLen(); pomoStart(); }
   else if (a === "edit") openEdit(t);
 };
+
+const whenTask = t => openWhen({ title: t.title, date: t.date, task: t, move: d => { t.date = d; save(); render(); } });
 
 // ---------- 끌어서 옮기기 ----------
 // 할 일 위에 놓으면 그 자리로 순서를 옮기고 날짜도 그 할 일과 같게, 캘린더 날짜 칸에 놓으면 그 날로 옮긴다
@@ -414,9 +423,9 @@ setInterval(() => {
     const k = t.id + when(t);
     if (t.date && t.time && when(t) === nowKey() && !notified.has(k)) { notified.add(k); notify(t.title, `${t.date} ${t.time}`); }
   }
-  if (!J.tellsDeadline) { // 자비스가 켜져 있으면 마감은 자비스가 알린다
+  { // 자비스가 켜져 있으면 마감은 자비스가 알린다. 공부 시간을 잡아 날짜가 옮겨진 과제의 진짜 마감은 자비스가 모르므로 여기서
     S.told = S.told.filter(k => k.startsWith(today()));
-    const found = Lib.deadlines(new Date(), S.todos, S.told);
+    const found = Lib.deadlines(new Date(), J.tellsDeadline ? S.todos.filter(t => Lib.dueOf(t).date !== t.date) : S.todos, S.told);
     for (const d of found) { S.told.push(d.key); notify(d.title, d.body); }
     if (found.length) save();
   }

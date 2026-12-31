@@ -11,12 +11,17 @@
 <title>데일리 플래너</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body spellcheck="false">
 <svg hidden>
   <symbol id="i-date" viewBox="0 0 16 16"><path d="M2.5 3.5h11v10h-11zM2.5 6.5h11M5.5 2v3M10.5 2v3"/></symbol>
   <symbol id="i-timer" viewBox="0 0 16 16"><circle cx="8" cy="9" r="5"/><path d="M8 9V6.2M6.5 1.8h3"/></symbol>
   <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
 </svg>
+<template id="fxArt">
+  <svg class="pencil" width="1" height="1"><path d="M0 0L13-4.6V4.6z" fill="#ecd3a8"/><path d="M0 0l4.5-1.6v3.2z" fill="#33312f"/><path d="M13-4.6q-2.5 1.5 0 3-2.5 1.6 0 3.2-2.5 1.5 0 3H70V-4.6z" fill="#e8b93f"/><path d="M12-1.6H70V1.6H12z" fill="#f4cf6a"/><path d="M13 1.6H70V4.6H13z" fill="#c9962a"/><path d="M70-4.8h8v9.6h-8z" fill="#b9bcbf"/><path d="M72-4.8v9.6M75.5-4.8v9.6" stroke="#85888b"/><path d="M78-4.5h6q3 0 3 4.5t-3 4.5h-6z" fill="#e59a98"/></svg>
+  <svg class="eraser" width="1" height="1"><path d="M-9 4L-7-9Q-6.5-11-4-11H36q3 0 2.7 3L37 6q-.3 3-3 3H-5q-4 0-4-5z" fill="#f7f7f5" stroke="#c4c4c0" stroke-width=".8"/><path d="M-9 4q0 5 4 5H5V6H-4q-4 0-5-2z" fill="#a9aaa8" opacity=".7"/><path d="M8-11H36q3 0 2.7 3L37 6q-.3 3-3 3H6z" fill="#5f8fb0"/><path d="M7.4-5.5H38.4L37.9-1H7z" fill="#f7f7f5"/><path d="M6.5 5.5H37q-.3 3.5-3 3.5H6z" fill="#46728f"/></svg>
+  <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="#d8433f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5c1.6 1.6 3 3.6 4.2 6C11.5 12.5 15.5 6.5 21 2.5"/></svg>
+</template>
 <div id="bar" hidden>데일리 플래너</div>
 <div id="paper">
   <aside id="side">
@@ -139,7 +144,7 @@
   <form id="slotForm">
     <h3 id="slotTitle"></h3>
     <div class="chips" id="slotKind" role="group" aria-label="종류">
-      <button type="button" data-k="task">일정</button><button type="button" data-k="focus">집중한 시간</button>
+      <button type="button" data-k="task">일정</button><button type="button" data-k="focus">집중한 시간</button><button type="button" data-k="fixed">매주 고정</button>
     </div>
     <input name="name" maxlength="200" autocomplete="off" list="slotNames">
     <datalist id="slotNames"></datalist>
@@ -147,8 +152,10 @@
       <label>시작 <input type="time" name="s" required></label>
       <label>끝 <input type="time" name="e" required></label>
     </div>
+    <div id="slotDows" class="chips" role="group" aria-label="반복할 요일"></div>
     <div class="row end">
       <button type="button" id="slotDel" class="danger">삭제</button>
+      <button type="button" id="slotSkip" class="ghost">이 날만 빼기</button>
       <span class="grow"></span>
       <button type="button" id="slotCancel" class="ghost">취소</button>
       <button>저장</button>
@@ -194,10 +201,16 @@
     <h3 id="whenTitle"></h3>
     <div id="whenQuick" class="chips"></div>
     <label>다른 날짜 <input type="date" name="date" required></label>
+    <div id="whenPlan">
+      <div class="side-head">걸리는 시간</div>
+      <div id="whenLen" class="chips" role="group" aria-label="걸리는 시간"></div>
+      <div class="side-head">추천 시간</div>
+      <div id="whenSlots" role="group" aria-label="추천 시간"></div>
+    </div>
     <div class="row end">
       <span class="grow"></span>
       <button type="button" id="whenCancel" class="ghost">취소</button>
-      <button>옮기기</button>
+      <button id="whenGo"></button>
     </div>
   </form>
 </dialog>
@@ -230,6 +243,8 @@
 <script src="lib.js"></script>
 <script src="planner.js"></script>
 <script src="extra.js"></script>
+<script src="study.js"></script>
+<script src="fx.js"></script>
 <script src="app.js"></script>
 <script src="ypt.js"></script>
 <script src="drive-api.js"></script>

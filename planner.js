@@ -21,11 +21,12 @@ const focusOf = day => {
   return [...S.focus, ...(P.seg ? [{ ...P.seg, e: Date.now() }] : [])].filter(f => f.e > from && f.s < to).map(f => ({ ...f, i: S.focus.indexOf(f), s: Math.max(f.s, from), e: Math.min(f.e, to) })); // i: 고칠 때 쓰는 번호 (지금 재는 중이면 -1)
 };
 
-// 과목별로 합친 시간. 앱 타이머와 열품타 기록을 함께 센다
+// 과목별로 실제로 한 시간과 계획한 시간. 앱 타이머와 열품타 기록을 함께 센다
 function subjectsHtml(day) {
-  const by = Map.groupBy(focusOf(day), f => f.label || "");
-  return [...by].map(([name, list]) => [name, Lib.covered(list)]).sort((a, b) => b[1] - a[1])
-    .map(([name, ms]) => `<li><i class="hl c${colorOf(name)}"></i><span>${esc(name) || "과목 없음"}</span><b>${hours(ms)}</b></li>`).join("");
+  const by = Map.groupBy(focusOf(day), f => f.label || ""), goal = new Map();
+  for (const x of planned(day)) if (x.t && x.end) goal.set(subject(x.t), (goal.get(subject(x.t)) || 0) + (x.end - x.s) * 60000); // 끝 시간이 있는 일정만 계획으로 센다
+  return [...new Set([...by.keys(), ...goal.keys()])].map(name => [name, Lib.covered(by.get(name) || []), goal.get(name)]).sort((a, b) => b[1] - a[1] || (b[2] || 0) - (a[2] || 0))
+    .map(([name, ms, plan]) => `<li><i class="hl c${colorOf(name)}"></i><span>${esc(name) || "과목 없음"}</span><b>${hours(ms)}</b>${plan ? `<div class="vs c${colorOf(name)}"><progress max="${plan}" value="${Math.min(ms, plan)}" aria-label="${esc(name)} 계획한 시간 중 한 만큼"></progress><small>계획 ${hours(plan)}</small></div>` : ""}</li>`).join("");
 }
 const hours = ms => { const min = Math.floor(ms / 60000); return `${Math.floor(min / 60)}시간 ${min % 60}분`; };
 
@@ -33,12 +34,13 @@ const hours = ms => { const min = Math.floor(ms / 60000); return `${Math.floor(m
 function dailyHtml() {
   const rows = visible(), order = [...new Set(rows.map(subject))]; // 같은 과목끼리 모은다
   rows.sort((a, b) => order.indexOf(subject(a)) - order.indexOf(subject(b)));
-  return `${ddayStrip()}<div class="daily"><section><h3>할 일</h3>${listHtml(rows, "이 날은 할 일이 없어요. 위에 적어 추가하세요", plan())}${outsideHtml()}<div class="ruled"></div></section>${timeHtml()}</div>`;
+  return `${dueStrip()}<div class="daily"><section><h3>할 일</h3>${listHtml(rows, "이 날은 할 일이 없어요. 위에 적어 추가하세요", plan())}${outsideHtml()}<div class="ruled"></div></section>${timeHtml()}</div>`;
 }
-const planned = day => Lib.lanes(S.todos.filter(t => t.time && t.date === (+t.time.slice(0, 2) < DAY_START ? Lib.addDays(day, 1) : day)).map(t => {
+const fixedOf = day => S.fixed.filter(f => f.dow.includes(Lib.parse(day).getDay()) && !f.skip.includes(day)); // 매주 고정된 시간. 할 일에는 넣지 않는다
+const planned = day => Lib.lanes([...S.todos.filter(t => t.time && t.date === (+t.time.slice(0, 2) < DAY_START ? Lib.addDays(day, 1) : day)).map(t => {
   const d = slotDrag?.id === t.id ? slotDrag : null, s = d ? d.s : Lib.pos(t.time), end = d ? d.e : Lib.endPos(t);
   return { t, s, end, e: end || (Math.floor(s / 60) + 1) * 60 }; // 끝이 없으면 그 시간 줄 끝까지 자리를 잡는다
-}));
+}), ...fixedOf(day).map(f => ({ f, s: Lib.pos(f.s), end: Lib.pos(f.e) || 1440, e: Lib.pos(f.e) || 1440 }))]);
 function timeHtml() {
   const day = plan(), focus = focusOf(day), start = Lib.parse(day).setHours(DAY_START), plans = planned(day);
   let html = `<div class="th"><span>시간</span>${[10, 20, 30, 40, 50, 60].map(n => `<span>${n}</span>`).join("")}</div>`;
@@ -52,7 +54,9 @@ function timeHtml() {
     }).join("");
     const evs = plans.filter(x => x.s < from + 60 && x.e > from).map(x => {
       const first = x.s >= from, last = x.e <= from + 60, range = `${Lib.clock(x.s)}${x.end ? "~" + Lib.clock(x.end) : ""}`;
-      return `<button type="button" class="ev c${colorOf(subject(x.t))}${x.t.done ? " done" : ""}${x.end ? "" : " point"}${first ? " first" : ""}" data-ev="${esc(x.t.id)}" data-box="${Math.max(x.s, from) - from},${Math.min(x.e, from + 60) - from},${x.lane},${x.n}"
+      const box = `data-box="${Math.max(x.s, from) - from},${Math.min(x.e, from + 60) - from},${x.lane},${x.n}"`;
+      if (x.f) return `<button type="button" class="ev fix" data-fix="${esc(x.f.id)}" ${box} title="${range} ${esc(x.f.name)}&#10;매주 고정. 눌러서 고치세요"${first ? ` aria-label="${range} ${esc(x.f.name)}, 매주 고정, 고치기"` : ' tabindex="-1" aria-hidden="true"'}>${first ? esc(x.f.name) : ""}</button>`;
+      return `<button type="button" class="ev c${colorOf(subject(x.t))}${x.t.done ? " done" : ""}${x.end ? "" : " point"}${first ? " first" : ""}" data-ev="${esc(x.t.id)}" ${box}
         title="${range} ${esc(x.t.title)}&#10;끌어서 옮기고, 눌러서 고치세요"${first ? ` aria-label="${range} ${esc(x.t.title)} 고치기"` : ' tabindex="-1" aria-hidden="true"'}>${first ? esc(shortTitle(x.t)) : ""}${last ? "<b data-size></b>" : ""}</button>`;
     }).join("");
     html += `<div class="tr" data-row="${i}"><button type="button" class="hr" data-hour="${i}" aria-label="${h}시에 일정 추가" title="${h}시에 일정 추가">${h}</button>${cells}<div class="evs">${evs}</div></div>`;
@@ -60,7 +64,7 @@ function timeHtml() {
   return `<section class="time" aria-label="시간표"><ul class="subjects">${subjectsHtml(day)}</ul>${html}</section>`;
 }
 function placeBlocks() { // CSP 때문에 style 속성 대신 여기서
-  for (const el of document.querySelectorAll(".ev")) {
+  for (const el of $("#content").querySelectorAll(".ev")) {
     const [s, e, lane, n] = el.dataset.box.split(",").map(Number);
     Object.assign(el.style, { left: `${s / 0.6}%`, width: `${(e - s) / 0.6}%`, top: `${lane / n * 100}%`, height: `${100 / n}%` });
   }
@@ -69,23 +73,23 @@ function placeBlocks() { // CSP 때문에 style 속성 대신 여기서
 // ---------- 시간표에서 바로 고치기: 빈칸을 끌면 추가, 일정을 끌면 이동, 끝을 끌면 길이, 누르면 고치기 ----------
 let slotDrag = null; // { kind: new | move | size, id, s, e, grab, from, moved }
 function timeAt(e) { // 마우스 자리의 시각 (10분 단위)
-  const rows = [...document.querySelectorAll(".tr")], r = rows.map(x => x.getBoundingClientRect());
+  const rows = [...$("#content").querySelectorAll(".tr")], r = rows.map(x => x.getBoundingClientRect());
   let i = r.findIndex(b => e.clientY < b.bottom);
   if (i < 0) i = 23;
   const box = rows[i].querySelector(".evs").getBoundingClientRect();
   return i * 60 + Math.min(5, Math.max(0, Math.floor((e.clientX - box.left) / box.width * 6))) * 10;
 }
 function drawTime() { document.querySelector(".time").outerHTML = timeHtml(); placeBlocks(); }
-function setSlot(t, s, e) { // 고른 날의 s~e 로 옮긴다 (분, 6시부터). e 가 0 이면 끝 시간 없음
+function setSlot(t, s, e, day = plan()) { // day 의 s~e 로 옮긴다 (분, 6시부터). e 가 0 이면 끝 시간 없음
   s = Math.min(s, 1430); e = e && Math.min(e, 1440);
   const old = { date: t.date, time: t.time, end: t.end, title: t.title }, end = e ? Lib.clock(e) : "";
-  Object.assign(t, { date: s >= (24 - DAY_START) * 60 ? Lib.addDays(plan(), 1) : plan(), time: Lib.clock(s), end, title: Lib.retitle(t.title, end) });
+  Object.assign(t, { date: s >= (24 - DAY_START) * 60 ? Lib.addDays(day, 1) : day, time: Lib.clock(s), end, title: Lib.retitle(t.title, end) });
   save(); render();
-  toast(`${t.time}${end ? "~" + end : ""}(으)로 바꿨어요`, "되돌리기", () => { const now = find(t.id); if (now) { Object.assign(now, old); save(); render(); } });
+  toast(`${day === plan() ? "" : dateLabel(day) + " "}${t.time}${end ? "~" + end : ""}(으)로 바꿨어요`, "되돌리기", () => { const now = find(t.id); if (now) { Object.assign(now, old); save(); render(); } });
 }
 document.getElementById("content").addEventListener("pointerdown", e => {
   const cell = e.target.closest(".tr"), ev = e.target.closest("[data-ev]");
-  if (!cell || e.button || e.target.closest("[data-hour],[data-f]")) return;
+  if (!cell || e.button || e.target.closest("[data-hour],[data-f],[data-fix]")) return;
   const p = timeAt(e), from = { x: e.clientX, y: e.clientY };
   if (!ev) slotDrag = { kind: "new", s: p, e: p + 10, grab: p, from };
   else {
@@ -119,44 +123,56 @@ const dragStop = () => { if (slotDrag) { slotDrag = null; render(); } };
 document.addEventListener("pointercancel", dragStop);
 document.addEventListener("keydown", e => { if (e.key === "Escape") dragStop(); });
 document.getElementById("content").addEventListener("click", e => {
-  const { hour, f, ev } = e.target.closest("[data-hour],[data-f],[data-ev]")?.dataset || {};
+  const { hour, f, ev, fix } = e.target.closest("[data-hour],[data-f],[data-ev],[data-fix]")?.dataset || {};
   if (hour) openSlot({ s: hour * 60, e: hour * 60 + 60 });
   else if (f) openSlot({ focus: S.focus[f] });
+  else if (fix) openSlot({ fixed: S.fixed.find(x => x.id === fix) });
   else if (ev && !e.detail) openEdit(find(ev)); // 키보드로 눌렀을 때. 마우스는 pointerup 에서
 });
 
-// 일정이나 집중 기록 하나를 적는 창
-let slot = null; // { kind, focus: 고치는 기록, day }
+// 일정, 집중 기록, 매주 고정된 시간을 적는 창
+let slot = null; // { kind, focus: 고치는 기록, fixed: 고치는 고정 시간, day }
 const slotForm = document.getElementById("slotForm").elements;
 const focusPos = (day, ms) => Math.round((ms - Lib.parse(day).setHours(DAY_START)) / 60000);
-function openSlot({ s, e, focus, kind = focus ? "focus" : "task" }) {
+function openSlot({ s, e, focus, fixed, kind = focus ? "focus" : fixed ? "fixed" : "task" }) {
   const get = id => document.getElementById(id), day = plan();
   if (focus) { s = Math.max(0, focusPos(day, focus.s)); e = Math.min(1440, focusPos(day, focus.e)); }
+  if (fixed) { s = Lib.pos(fixed.s); e = Lib.pos(fixed.e); }
   slotForm.s.value = Lib.clock(s); slotForm.e.value = Lib.clock(e);
-  slot = { focus, day, was: slotForm.s.value + slotForm.e.value };
-  slotForm.name.value = focus?.label || "";
+  slot = { focus, fixed, day, was: slotForm.s.value + slotForm.e.value };
+  slotForm.name.value = focus?.label || fixed?.name || "";
   slotForm.e.setCustomValidity("");
-  get("slotKind").hidden = !!focus; get("slotDel").hidden = !focus;
+  get("slotKind").hidden = !!(focus || fixed); get("slotDel").hidden = !(focus || fixed); get("slotSkip").hidden = !fixed;
+  const on = fixed ? fixed.dow : [Lib.parse(day).getDay()];
+  get("slotDows").innerHTML = DOWS.map((d, i) => `<button type="button" data-dow="${i}" aria-pressed="${on.includes(i)}">${d}</button>`).join("");
   get("slotNames").innerHTML = [...new Set([...S.todos.map(subject), ...S.lists].filter(Boolean))].map(n => `<option value="${esc(n)}"></option>`).join("");
   slotKind(kind);
   get("slotDlg").showModal(); slotForm.name.focus();
 }
 function slotKind(kind) {
-  const task = kind === "task";
+  const task = kind === "task", weekly = kind === "fixed";
   slot.kind = kind;
-  document.getElementById("slotTitle").textContent = slot.focus ? "집중 기록 고치기" : task ? "일정 추가" : "집중 기록 추가";
-  slotForm.name.placeholder = task ? "무엇을 하나요?" : "과목 (비워도 돼요)";
-  slotForm.name.required = task;
+  document.getElementById("slotDows").hidden = !weekly;
+  document.getElementById("slotTitle").textContent = slot.focus ? "집중 기록 고치기" : weekly ? `매주 고정된 시간 ${slot.fixed ? "고치기" : "추가"}` : task ? "일정 추가" : "집중 기록 추가";
+  slotForm.name.placeholder = task ? "무엇을 하나요?" : weekly ? "학교, 학원, 식사" : "과목 (비워도 돼요)";
+  slotForm.name.required = task || weekly;
   for (const b of document.querySelectorAll("#slotKind button")) b.setAttribute("aria-pressed", b.dataset.k === kind);
 }
 document.getElementById("slotKind").onclick = e => { if (e.target.dataset.k) slotKind(e.target.dataset.k); };
+document.getElementById("slotDows").onclick = e => { const b = e.target.closest("[data-dow]"); if (b) { b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true"); slotForm.e.setCustomValidity(""); } };
 slotForm.s.oninput = slotForm.e.oninput = () => slotForm.e.setCustomValidity("");
 document.getElementById("slotForm").onsubmit = e => {
   e.preventDefault();
   const name = slotForm.name.value.trim(), s = Lib.pos(slotForm.s.value), end = Lib.pos(slotForm.e.value) || 1440;
-  if (slot.kind === "task" && !name) return;
+  if (slot.kind !== "focus" && !name) return;
   if (end <= s) { slotForm.e.setCustomValidity("끝 시간은 시작보다 늦어야 해요 (하루는 새벽 6시부터)"); return slotForm.e.reportValidity(); }
-  if (slot.kind === "task") {
+  if (slot.kind === "fixed") {
+    const dow = [...document.querySelectorAll('#slotDows [aria-pressed="true"]')].map(b => +b.dataset.dow);
+    if (!dow.length) { slotForm.e.setCustomValidity("요일을 하나 이상 고르세요"); return slotForm.e.reportValidity(); }
+    const f = { id: crypto.randomUUID(), skip: [], ...slot.fixed, name, dow, s: Lib.clock(s), e: Lib.clock(end) };
+    S.fixed = [...S.fixed.filter(x => x.id !== f.id), f];
+    toast(`매주 ${dow.map(d => DOWS[d]).join(", ")}요일 시간표에 넣었어요`);
+  } else if (slot.kind === "task") {
     S.todos.push(norm({ title: name, date: s >= (24 - DAY_START) * 60 ? Lib.addDays(slot.day, 1) : slot.day, time: Lib.clock(s), end: Lib.clock(end) }));
   } else {
     const at = p => Lib.parse(slot.day).setHours(DAY_START, p), rec = { s: at(s), e: at(end), label: name };
@@ -169,7 +185,14 @@ document.getElementById("slotForm").onsubmit = e => {
 };
 function closeSlot() { document.getElementById("slotDlg").close(); save(); render(); if (document.getElementById("focusDlg").open) renderFocus(); }
 document.getElementById("slotCancel").onclick = () => document.getElementById("slotDlg").close();
+const putFixed = f => { S.fixed = [...S.fixed.filter(x => x.id !== f.id), f]; save(); render(); };
+document.getElementById("slotSkip").onclick = () => {
+  const f = slot.fixed, day = slot.day;
+  S.fixed = S.fixed.map(x => x.id === f.id ? { ...x, skip: [...x.skip, day] } : x); closeSlot();
+  toast(`${dateLabel(day)}만 뺐어요`, "되돌리기", () => { const now = S.fixed.find(x => x.id === f.id); if (now) putFixed({ ...now, skip: now.skip.filter(d => d !== day) }); });
+};
 document.getElementById("slotDel").onclick = () => {
+  if (slot.fixed) { const f = slot.fixed; S.fixed = S.fixed.filter(x => x.id !== f.id); closeSlot(); return toast("매주 고정된 시간을 삭제했어요", "되돌리기", () => putFixed(f)); }
   const f = slot.focus;
   S.focus = S.focus.filter(x => x !== f); if (f.y) S.yptSkip.push(f.y); closeSlot();
   toast("집중 기록을 삭제했어요", "되돌리기", () => { S.yptSkip = S.yptSkip.filter(y => y !== f.y); if (!f.y || !S.focus.some(x => x.y === f.y)) S.focus.push(f); save(); render(); });

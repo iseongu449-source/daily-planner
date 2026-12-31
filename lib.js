@@ -93,7 +93,7 @@
       if (t) {
         if (it.turnedIn && !t.done) { t.done = true; t.autoDone = true; r.done++; }
         else if (!it.turnedIn && t.done && t.autoDone) { t.done = false; t.autoDone = false; r.updated++; } // Classroom에서 제출 취소
-        else if (!it.turnedIn && t.srcDue !== due) { Object.assign(t, { date: it.date, time: it.time, srcDue: due }); r.updated++; }
+        else if (!it.turnedIn && t.srcDue !== due) { Object.assign(t, t.end ? { srcDue: due } : { date: it.date, time: it.time, srcDue: due }); r.updated++; } // 공부 시간을 잡아 둔 과제는 그 시간을 지킨다
         continue;
       }
       if (it.turnedIn || ignored.has(it.key) || (it.date && it.date < limit)) continue;
@@ -107,6 +107,12 @@
       r.added++;
     }
     return r;
+  }
+
+  // 과제의 진짜 마감. 공부 시간을 잡으면 date 는 공부하는 날이 된다
+  function dueOf(t) {
+    const [date, time] = (t.src && t.srcDue || "").split("T");
+    return date ? { date, time: time || "" } : { date: t.date, time: t.time };
   }
 
   // 마감까지 남은 날: "D-3", "D-day", 지나면 "D+2"
@@ -134,7 +140,7 @@
   // 오늘 마감: 시각이 있으면 1시간 전부터 한 번, 없으면 저녁 6시 이후 묶어서 한 번. told 는 이미 알린 열쇠.
   function deadlines(now, todos, told) {
     const today = fmt(now), out = [];
-    const due = todos.filter(t => !t.done && t.date === today);
+    const due = todos.filter(t => !t.done).map(t => ({ ...t, ...dueOf(t) })).filter(t => t.date === today);
     for (const t of due) {
       if (!t.time) continue;
       const [h, m] = t.time.split(":").map(Number);
@@ -219,6 +225,50 @@
   // 겹친 구간은 한 번만 센 전체 길이(ms)
   const covered = list => [...list].sort((a, b) => a.s - b.s).reduce((r, f) => ({ ms: r.ms + Math.max(0, f.e - Math.max(f.s, r.to)), to: Math.max(r.to, f.e) }), { ms: 0, to: 0 }).ms;
 
+  // ---------- 시간 추천 ----------
+  // 최근 4주 동안 하루의 30분 칸(0번은 새벽 6시)마다 집중한 ms
+  function habit(focus, now) {
+    const out = Array(48).fill(0);
+    for (const f of focus) {
+      if (f.s < now - 28 * 864e5) continue;
+      for (let t = f.s; t < f.e;) {
+        const d = new Date(t), next = Math.min(f.e, new Date(t).setMinutes(d.getMinutes() < 30 ? 30 : 60, 0, 0));
+        out[(d.getHours() - DAY_START + 24) % 24 * 2 + (d.getMinutes() < 30 ? 0 : 1)] += next - t;
+        t = next;
+      }
+    }
+    return out;
+  }
+  // 비어 있는 곳 최대 3개. 원래 시간(was) → 평소 집중하던 시간 → 오후 4시 뒤 이른 시간 → 나머지. 아침 7시부터 밤 12시까지에서 고른다
+  function suggest({ busy, len, habit, from = 0, was = null }) {
+    const slot = (s, why, ms = 0) => ({ s, e: s + len, why, ms }), all = [];
+    const free = x => x.s >= from && x.e <= 1080 && busy.every(b => b.e <= x.s || b.s >= x.e);
+    for (let s = 60; s < 1080; s += 30) {
+      const ms = habit.slice(s / 30, Math.ceil((s + len) / 30)).reduce((a, b) => a + b, 0);
+      all.push(slot(s, ms >= 1800000 ? "habit" : "free", ms >= 1800000 ? ms : 0));
+    }
+    all.sort((a, b) => b.ms - a.ms || (a.ms && habit[b.s / 30] - habit[a.s / 30]) || (a.s < 600) - (b.s < 600) || a.s - b.s);
+    if (was !== null) all.unshift(slot(was, "was"));
+    const out = [];
+    for (const x of all) if (out.length < 3 && free(x) && out.every(o => o.e <= x.s || o.s >= x.e)) out.push(x);
+    return out;
+  }
+
+  // ---------- 주간 과목 표 ----------
+  // start(일요일)부터 7일의 과목별 시간. prev 는 지난주 이맘때까지, ago 는 마지막으로 공부한 뒤 지난 날. 최근 4주에 한 과목만
+  function weekTable(focus, start, now) {
+    const at = d => parse(d).setHours(DAY_START), rows = new Map();
+    const dayOf = ms => { const d = new Date(ms); d.setHours(d.getHours() - DAY_START); return fmt(d); };
+    const sum = (list, d, cut) => { const s = at(d), e = Math.min(at(addDays(d, 1)), cut); return covered(list.filter(f => f.e > s && f.s < e).map(f => ({ s: Math.max(f.s, s), e: Math.min(f.e, e) }))); };
+    const from = at(addDays(start, -28)), to = at(addDays(start, 7)), lastWeek = now - 7 * 864e5;
+    for (const f of focus) if (f.e > from && f.s < to) { if (!rows.has(f.label)) rows.set(f.label, []); rows.get(f.label).push(f); }
+    return [...rows].map(([name, list]) => {
+      const week = Array.from({ length: 7 }, (_, i) => addDays(start, i)), days = week.map(d => sum(list, d, Infinity));
+      const last = dayOf(Math.max(...list.map(f => f.e)) - 1);
+      return { name, days, sum: days.reduce((a, b) => a + b), prev: week.reduce((n, d) => n + sum(list, addDays(d, -7), lastWeek), 0), ago: Math.round((parse(dayOf(now)) - parse(last)) / 864e5) };
+    }).sort((a, b) => b.sum - a.sum || a.ago - b.ago);
+  }
+
   // ---------- 여러 기기 맞추기 ----------
   // 맞출 내용을 { 열쇠: 값 } 으로 편다. 테마·타이머·워룸처럼 기기마다 다른 것은 넣지 않는다
   function flat(S) {
@@ -230,6 +280,7 @@
     for (const x of S.ignored) o["i:" + x] = 1;
     for (const [d, v] of Object.entries(S.days)) { if (v?.goal) o["g:" + d] = v.goal; if (v?.memo) o["m:" + d] = v.memo; }
     for (const d of S.log) o["c:" + d] = (o["c:" + d] || 0) + 1; // shortcut: 하루 완료 수는 나중 것이 이긴다, 두 기기에서 동시에 완료한 수가 중요해지면 기기별로 센다
+    for (const f of S.fixed) o["x:" + f.id] = f;
     if (S.ddays.length) o.dday = S.ddays;
     return o;
   }
@@ -281,7 +332,8 @@
       } else if (kind === "y:" || kind === "f:") {
         S.focus = S.focus.filter(f => (f.y ? "y:" + f.y : `f:${f.s}:${f.e}:${f.label}`) !== key);
         if (v) S.focus.push(v);
-      } else if (kind === "k:") list("yptSkip", Number(id));
+      } else if (kind === "x:") { S.fixed = S.fixed.filter(f => f.id !== id); if (v) S.fixed.push(v); }
+      else if (kind === "k:") list("yptSkip", Number(id));
       else if (kind === "i:") list("ignored", id);
       else if (kind === "c:") S.log = [...S.log.filter(d => d !== id), ...Array(Math.min(500, v || 0)).fill(id)];
       else if (kind === "g:" || kind === "m:") {
@@ -293,7 +345,7 @@
     S.log.sort(); S.focus.sort((a, b) => a.s - b.s);
   }
 
-  const Lib = { track, startItems, mergeItems, applyItems, yptSessions, mergeYpt, covered, DAY_START, pos, clock, endPos, retitle, lanes, fmt, parse, addDays, nextDate, parseQuick, dueLocal, tagsFor, mergeClassroom, dday, snapshot, stamp, deadlines, quickDates };
+  const Lib = { dueOf, habit, suggest, weekTable, track, startItems, mergeItems, applyItems, yptSessions, mergeYpt, covered, DAY_START, pos, clock, endPos, retitle, lanes, fmt, parse, addDays, nextDate, parseQuick, dueLocal, tagsFor, mergeClassroom, dday, snapshot, stamp, deadlines, quickDates };
   if (typeof module !== "undefined") module.exports = Lib;
   else root.Lib = Lib;
 })(this);

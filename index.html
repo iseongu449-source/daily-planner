@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' https://oauth2.googleapis.com https://www.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#fdfdfc">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>데일리 플래너</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-date" viewBox="0 0 16 16"><path d="M2.5 3.5h11v10h-11zM2.5 6.5h11M5.5 2v3M10.5 2v3"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 16 16"><circle cx="8" cy="9" r="5"/><path d="M8 9V6.2M6.5 1.8h3"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+</svg>
+<div id="bar" hidden>데일리 플래너</div>
+<div id="paper">
+  <aside id="side">
+    <section id="daily">
+      <div class="goal">
+        <label for="goal">오늘 목표</label>
+        <textarea id="goal" rows="3" maxlength="300"></textarea>
+        <button type="button" class="hours" id="hoursBtn" title="집중 기록 보기와 고치기"><span>집중한 시간</span><b id="hours"></b></button>
+        <ul id="subjects" class="subjects" aria-label="과목별 시간"></ul>
+      </div>
+      <h3>중요한 일</h3>
+      <ul id="top"></ul>
+      <h3><label for="memo">메모</label></h3>
+      <textarea id="memo" rows="4" maxlength="2000"></textarea>
+    </section>
+
+    <section id="pomo">
+      <h3>집중 타이머</h3>
+      <div id="pomoTime">25:00</div>
+      <div id="pomoInfo"></div>
+      <div class="row">
+        <button id="pomoGo">시작</button>
+        <button id="pomoReset" class="ghost">초기화</button>
+      </div>
+    </section>
+
+    <section id="ypt" hidden>
+      <h3>열품타</h3>
+      <div id="yptStatus"></div>
+      <div id="yptWho" class="side-head"></div>
+      <div class="row">
+        <button id="yptSync">가져오기</button>
+        <button id="yptSetup" class="ghost">로그인</button>
+      </div>
+    </section>
+
+    <section id="sync" hidden>
+      <h3>휴대폰·패드 연동</h3>
+      <div id="syncHelp" class="side-head"></div>
+      <div id="syncStatus" role="status"></div>
+      <div class="row">
+        <button id="syncOn">연동 시작</button>
+        <button id="syncNow" hidden>지금 맞추기</button>
+        <button id="syncOff" class="ghost" hidden>연동 끄기</button>
+      </div>
+      <button id="syncPair" class="ghost" hidden>폰 연결 QR</button>
+    </section>
+
+    <h3>목록</h3>
+    <nav id="lists"></nav>
+    <form id="listForm"><input name="n" placeholder="새 목록 추가" aria-label="새 목록 이름" maxlength="20" autocomplete="off"></form>
+
+    <h3>최근 7일 완료</h3>
+    <ol id="week"></ol>
+    <div id="stats"></div>
+
+    <section id="cls" hidden>
+      <h3>Google Classroom</h3>
+      <div id="clsStatus"></div>
+      <div class="row">
+        <button id="clsSync">지금 동기화</button>
+        <button id="clsSetup" class="ghost">설정</button>
+      </div>
+    </section>
+
+    <div class="side-foot">
+      <button id="theme" class="ghost">밝게 / 어둡게</button>
+      <button id="export" class="ghost">내보내기</button>
+      <button id="import" class="ghost">가져오기</button>
+      <input type="file" id="file" accept=".json" hidden>
+    </div>
+  </aside>
+
+  <main>
+    <header>
+      <button type="button" id="menuBtn" class="ghost" aria-controls="side" aria-expanded="false">메뉴</button>
+      <h2 id="title"></h2>
+      <div id="days" role="group" aria-label="이번 주"></div>
+      <input id="search" type="search" aria-label="검색" placeholder="검색  ( / )" autocomplete="off">
+    </header>
+    <form id="quick">
+      <input id="quickInput" aria-label="빠른 추가" autocomplete="off" placeholder="할 일 적기  ( n )   예) 내일 오후 3시 회의 #업무 !높음 매주">
+      <button>추가</button>
+    </form>
+    <div id="content"></div>
+    <div id="strip" role="group" aria-label="날짜 고르기"></div>
+  </main>
+  <nav id="nav" aria-label="보기"></nav>
+</div>
+
+<dialog id="dlg">
+  <form id="editForm">
+    <input name="title" class="big" required maxlength="200" placeholder="할 일">
+    <textarea name="note" rows="3" placeholder="메모"></textarea>
+    <div class="grid">
+      <label>날짜 <input type="date" name="date"></label>
+      <label>시작 <input type="time" name="time"></label>
+      <label>끝 <input type="time" name="end"></label>
+      <label>우선순위
+        <select name="prio"><option value="0">없음</option><option value="1">낮음</option><option value="2">중간</option><option value="3">높음</option></select>
+      </label>
+      <label>반복
+        <select name="repeat"><option value="none">안 함</option><option value="daily">매일</option><option value="weekly">매주</option><option value="monthly">매월</option></select>
+      </label>
+      <label>목록 <select name="list"></select></label>
+      <label>태그 <input name="tags" placeholder="공백으로 구분" autocomplete="off"></label>
+    </div>
+    <div class="side-head">하위 작업</div>
+    <div id="subs"></div>
+    <button type="button" id="addSub" class="ghost">+ 하위 작업</button>
+    <div class="row end">
+      <button type="button" id="dlgDel" class="danger">삭제</button>
+      <span class="grow"></span>
+      <button type="button" id="dlgCancel" class="ghost">취소</button>
+      <button>저장</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="slotDlg">
+  <form id="slotForm">
+    <h3 id="slotTitle"></h3>
+    <div class="chips" id="slotKind" role="group" aria-label="종류">
+      <button type="button" data-k="task">일정</button><button type="button" data-k="focus">집중한 시간</button>
+    </div>
+    <input name="name" maxlength="200" autocomplete="off" list="slotNames">
+    <datalist id="slotNames"></datalist>
+    <div class="grid">
+      <label>시작 <input type="time" name="s" required></label>
+      <label>끝 <input type="time" name="e" required></label>
+    </div>
+    <div class="row end">
+      <button type="button" id="slotDel" class="danger">삭제</button>
+      <span class="grow"></span>
+      <button type="button" id="slotCancel" class="ghost">취소</button>
+      <button>저장</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="focusDlg">
+  <h3 id="focusTitle"></h3>
+  <ul id="focusList"></ul>
+  <div class="row end">
+    <button type="button" id="focusAdd" class="ghost">기록 추가</button>
+    <span class="grow"></span>
+    <button type="button" id="focusClose">닫기</button>
+  </div>
+</dialog>
+
+<dialog id="yptDlg">
+  <form id="yptForm">
+    <h3>열품타 로그인</h3>
+    <label>이메일 <input type="email" name="email" required maxlength="200" autocomplete="off"></label>
+    <label>비밀번호 (이메일로 가입했을 때만) <input type="password" name="password" required maxlength="200" autocomplete="off"></label>
+    <div class="side-head">구글로 가입했으면 이메일만 적고 "구글로 로그인"을 누르세요. 적은 이메일과 다른 구글 계정이면 멈춰요. 비밀번호는 로그인할 때 열품타 서버로만 보내고 저장하지 않아요. 공식 연동이 아니어서 막히거나 계정이 제한될 수 있어요.</div>
+    <div id="yptMsg" role="status"></div>
+    <div class="row end">
+      <span class="grow"></span>
+      <button type="button" id="yptClose" class="ghost">닫기</button>
+      <button type="button" id="yptGoogle" class="ghost">구글로 로그인</button>
+      <button name="go">로그인</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="pairDlg">
+  <h3>폰 연결 QR</h3>
+  <div class="side-head">휴대폰이나 패드의 카메라로 찍고 Chrome에서 여세요. 이 QR에는 플래너 기록을 열 수 있는 로그인 정보가 들어 있으니, 사진으로 보내거나 남에게 보여 주지 마세요. 2분 뒤에 닫혀요.</div>
+  <canvas id="pairQr" width="0" height="0" role="img" aria-label="폰 연결 QR 코드"></canvas>
+  <div class="row end"><span class="grow"></span><button type="button" id="pairClose" class="ghost">닫기</button></div>
+</dialog>
+
+<dialog id="whenDlg">
+  <form id="whenForm">
+    <h3 id="whenTitle"></h3>
+    <div id="whenQuick" class="chips"></div>
+    <label>다른 날짜 <input type="date" name="date" required></label>
+    <div class="row end">
+      <span class="grow"></span>
+      <button type="button" id="whenCancel" class="ghost">취소</button>
+      <button>옮기기</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="clsDlg">
+  <form id="clsForm" method="dialog">
+    <h3>Google Classroom 연결</h3>
+    <details>
+      <summary>처음 한 번 하는 준비 (클릭)</summary>
+      <ol class="guide">
+        <li>console.cloud.google.com 에서 새 프로젝트를 만들고 <b>Google Classroom API</b>를 사용 설정합니다.</li>
+        <li>"OAuth 동의 화면"을 만들고(외부), 테스트 사용자에 내 학교 계정을 추가합니다.</li>
+        <li>"사용자 인증 정보 → OAuth 클라이언트 ID → <b>데스크톱 앱</b>"을 만들어 ID와 보안 비밀번호를 아래에 붙여 넣습니다.</li>
+        <li>학교 관리자가 외부 앱을 막아 두었다면 로그인 단계에서 거부될 수 있어요.</li>
+      </ol>
+    </details>
+    <label>클라이언트 ID <input name="cid" autocomplete="off" placeholder="xxxx.apps.googleusercontent.com"></label>
+    <label>보안 비밀번호 <input name="csecret" type="password" autocomplete="off" placeholder="저장하면 암호화되어 보관돼요"></label>
+    <div id="clsMsg"></div>
+    <div class="row end">
+      <button type="button" id="clsOff" class="danger">연결 해제</button>
+      <span class="grow"></span>
+      <button type="button" id="clsClose" class="ghost">닫기</button>
+      <button type="button" id="clsSave" class="ghost">키 저장</button>
+      <button type="button" id="clsConnect">구글 로그인</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+
+<script src="lib.js"></script>
+<script src="planner.js"></script>
+<script src="extra.js"></script>
+<script src="app.js"></script>
+<script src="ypt.js"></script>
+<script src="drive-api.js"></script>
+<script src="web.js"></script>
+<script src="sync.js"></script>
+</body>
+</html>
